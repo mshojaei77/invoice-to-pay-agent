@@ -36,7 +36,49 @@ SUPPORTED_PLATFORMS = {
         "supports_multi_company": False,
         "supports_accountant_collaboration": True,
         "posting_objects": ["bill", "vendor", "expense_account", "class", "tax_code"],
+        "connector_contract": {
+            "capabilities": [
+                "create_vendor_bill_draft",
+                "validate_vendor_bill_payload",
+                "sync_bill_payment_status",
+            ],
+            "required_fields": [
+                "vendor_ref",
+                "doc_number",
+                "total_amount",
+                "currency",
+                "expense_account_ref",
+            ],
+            "draft_object": "Bill",
+            "status_sync": {
+                "source_object": "BillPayment",
+                "tracked_states": ["draft", "open", "partially_paid", "paid", "voided"],
+            },
+            "posting_payload_validation": {
+                "line_required_fields": ["amount", "account_ref"],
+                "optional_dimension_fields": ["class_ref", "department_ref", "customer_ref"],
+            },
+        },
     },
+}
+
+
+DEFAULT_CONNECTOR_CONTRACT = {
+    "capabilities": [
+        "validate_supplier",
+        "map_dimensions",
+        "map_vat_code",
+        "post_purchase_invoice",
+        "sync_payment_status",
+    ],
+    "required_fields": [
+        "supplier",
+        "invoice_number",
+        "total_amount",
+        "currency",
+        "gl_account",
+        "tax_code",
+    ],
 }
 
 
@@ -60,15 +102,6 @@ def build_accounting_platform_profile(uploaded_documents: list[dict]) -> dict:
     return {
         "selected_platform": platform,
         "supported_platforms": sorted(SUPPORTED_PLATFORMS),
-        "connector_contract": {
-            "capabilities": [
-                "validate_supplier",
-                "map_dimensions",
-                "map_vat_code",
-                "post_purchase_invoice",
-                "sync_payment_status",
-            ],
-            "required_fields": ["supplier", "invoice_number", "total_amount", "currency", "gl_account", "tax_code"],
-        },
+        "connector_contract": profile.get("connector_contract", DEFAULT_CONNECTOR_CONTRACT),
         **profile,
     }
