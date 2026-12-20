@@ -1,7 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
-from app.schemas.common import Party
+from app.schemas.common import LineItem, Party
 from app.schemas.delivery_note import DeliveryNote
 from app.schemas.invoice import Invoice
 from app.schemas.purchase_order import PurchaseOrder
@@ -81,7 +81,7 @@ def make_dn(
         delivery_date=date(2026, 6, 5),
         delivered_items=[
             {
-                "description": "Delivered Item",
+                "description": "Consulting",
                 "quantity": quantity,
                 "unit_price": Decimal("100.00"),
                 "line_total": quantity * Decimal("100.00"),
@@ -214,3 +214,70 @@ def test_multiple_mismatches() -> None:
     assert "vendor_mismatch" in reasons
     assert "currency_mismatch" in reasons
     assert "delivery_po_number_mismatch" in reasons
+
+
+def line(description: str, qty: str, price: str) -> LineItem:
+    return LineItem(
+        description=description,
+        quantity=Decimal(qty),
+        unit_price=Decimal(price),
+        line_total=Decimal(qty) * Decimal(price),
+    )
+
+
+def match_lines(billed, ordered, delivered):
+    # All examples have the same invoice and PO subtotal of 100.
+    invoice, po, dn = make_invoice(), make_po(), make_dn()
+    invoice.line_items = billed
+    po.line_items = ordered
+    dn.delivered_items = delivered
+    return match_invoice_po_delivery(invoice, po, dn)
+
+
+def test_wrong_item_at_the_same_price() -> None:
+    pump = [line("Pump", "1", "100")]
+    valve = [line("Valve", "1", "100")]
+    assert "po_item_mismatch" in match_lines(valve, pump, valve)["mismatch_reasons"]
+    assert "delivery_item_mismatch" in match_lines(pump, pump, valve)["mismatch_reasons"]
+
+
+def test_quantities_cannot_move_between_items() -> None:
+    order = [line("Pump", "2", "25"), line("Valve", "2", "25")]
+    shifted = [line("Pump", "1", "25"), line("Valve", "3", "25")]
+    assert "delivery_quantity_mismatch" in match_lines(order, order, shifted)["mismatch_reasons"]
+    assert "po_quantity_mismatch" in match_lines(shifted, order, shifted)["mismatch_reasons"]
+
+
+def test_offsetting_prices_do_not_cancel_out() -> None:
+    for other in ("Valve", "Pump"):
+        order = [line("Pump", "1", "50"), line(other, "1", "50")]
+        billed = [line("Pump", "1", "60"), line(other, "1", "40")]
+        result = match_lines(billed, order, order)
+        assert result["mismatch_reasons"] == ["unit_price_mismatch"]
+
+
+def test_same_value_with_different_quantity_and_price() -> None:
+    order = [line("Valve", "2", "50")]
+    billed = [line("Valve", "1", "100")]
+    result = match_lines(billed, order, billed)
+    assert "po_quantity_mismatch" in result["mismatch_reasons"]
+
+
+def test_split_and_reordered_rows_still_match() -> None:
+    order = [line("Water pump", "2", "20"), line("Valve", "1", "60")]
+    billed = [line("Valve", "1", "60"), line("Water pump", "1", "20"), line(" WATER  PUMP ", "1", "20")]
+    delivered = [line("Valve", "0.5", "0"), line("water pump", "2", "0"), line("Valve", "0.5", "0")]
+    assert match_lines(billed, order, delivered)["match_status"] == "matched"
+
+
+def test_multiple_rates_must_cover_the_right_quantities() -> None:
+    order = [line("Pump", "1", "20"), line("Pump", "1", "30"), line("Pump", "1", "50")]
+    assert match_lines(order[::-1], order, order)["match_status"] == "matched"
+    billed = [line("Pump", "2.5", "30"), line("Pump", "0.5", "50")]
+    assert "unit_price_mismatch" in match_lines(billed, order, order)["mismatch_reasons"]
+
+
+def test_unit_price_uses_money_tolerance() -> None:
+    order = [line("Pump", "1", "50"), line("Valve", "1", "50")]
+    billed = [line("Pump", "1", "50.02"), line("Valve", "1", "49.98")]
+    assert match_lines(billed, order, order)["match_status"] == "matched"
